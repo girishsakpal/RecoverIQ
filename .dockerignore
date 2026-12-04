@@ -1,0 +1,15 @@
+node_modules/
+**/node_modules/
+.venv/
+**/.venv/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite3
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+app_build/frontend/dist/
+.git/

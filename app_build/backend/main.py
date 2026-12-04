@@ -152,6 +152,11 @@ async def import_csv(file: UploadFile = File(...), u=Depends(need("manager"))):
     text = (await file.read()).decode("utf-8-sig")
     return await asyncio.to_thread(import_rows, csv.DictReader(io.StringIO(text)), u["username"])
 
+@app.post("/api/cases/load-sample")
+def load_sample(u=Depends(need("manager"))):
+    with open(os.path.join(os.path.dirname(__file__), "sample_accounts.csv"), encoding="utf-8") as f:
+        return import_rows(csv.DictReader(f), u["username"])
+
 @app.post("/api/score")
 def rescore(u=Depends(need("manager"))):
     ids = [c["id"] for c in db.rows("SELECT id FROM recovery_cases WHERE status!='paid'")]
