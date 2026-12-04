@@ -2,7 +2,7 @@ export interface User { id: number; username: string; role: 'agent' | 'manager' 
 export interface Case {
   id: number; account_id: string; borrower_name: string; phone: string; pin_code: string; loan_type: string;
   overdue_amount: number; missed_emis: number; dpd: number; status: string; score: number; reasons: string;
-  channel: 'field' | 'digital'; agent_id: number | null; agent?: string | null;
+  channel: 'field' | 'digital'; agent_id: number | null; agent?: string | null; lat: number; lng: number;
 }
 export interface CaseDetail {
   case: Case;
@@ -19,6 +19,7 @@ export interface Dashboard {
   total: number; outstanding: number; collected: number; collection_rate: number; promise_fulfilment: number | null;
   ageing: Record<string, number>; agents: { username: string; cases: number; visits: number }[];
   field_activity: { case_id: number; lat: number; lng: number; outcome: string; ts: number }[]; simulated: boolean;
+  cost: number; cost_per_recovery: number | null;
 }
 export interface AuditRow { id: number; user: string; action: string; case_id: number | null; detail: string; ts: number }
 export interface PayInfo { name: string; amount: number; status: string; payments: { txn_ref: string; amount: number; status: string }[] }
@@ -56,9 +57,9 @@ export const api = {
   score: () => req<{ scored: number }>('POST', '/api/score'),
   allocate: () => req<{ allocated: number }>('POST', '/api/allocate'),
   checkPromises: () => req<{ flagged: number }>('POST', '/api/promises/check'),
-  note: (id: number, text: string, dispute: boolean) => req('POST', `/api/cases/${id}/notes`, { text, dispute }),
+  note: (id: number, text: string, dispute: boolean, ts?: number) => req('POST', `/api/cases/${id}/notes`, { text, dispute, ts }),
   extract: (id: number, text: string) => req<{ amount: number | null; due: string | null; reason: string | null }>('POST', `/api/cases/${id}/extract`, { text }),
-  checkin: (id: number, lat: number, lng: number, outcome: string) => req('POST', `/api/cases/${id}/checkin`, { lat, lng, outcome }),
+  checkin: (id: number, lat: number, lng: number, outcome: string, ts?: number) => req('POST', `/api/cases/${id}/checkin`, { lat, lng, outcome, ts }),
   promise: (id: number, amount: number, due: string) => req('POST', `/api/cases/${id}/promise`, { amount, due }),
   remind: (id: number, channel: string) => req<{ message: string }>('POST', `/api/cases/${id}/remind`, { channel }),
   assign: (id: number, agent_id: number) => req('POST', `/api/cases/${id}/assign`, { agent_id }),

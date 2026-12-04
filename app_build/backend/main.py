@@ -40,6 +40,10 @@ def need(*roles):
 
 def pay_token(cid): return _sign(f"pay:{cid}")[:16]
 
+def stamp(ts):  # honour a device timestamp from offline sync only if recent and not in the future
+    t = time.time()
+    return ts if ts and t - 7 * 86400 < ts <= t + 60 else t
+
 def mask(c):
     c = dict(c); c["phone"] = "XXXXXX" + (c.get("phone") or "")[-4:]; return c
 
@@ -107,8 +111,8 @@ app.add_middleware(CORSMiddleware, allow_origins=[o for o in os.environ.get("COR
 
 
 class Login(BaseModel): username: str; password: str
-class NoteIn(BaseModel): text: str; dispute: bool = False
-class CheckIn(BaseModel): lat: float = 0; lng: float = 0; outcome: str = ""
+class NoteIn(BaseModel): text: str; dispute: bool = False; ts: Optional[float] = None
+class CheckIn(BaseModel): lat: float = 0; lng: float = 0; outcome: str = ""; ts: Optional[float] = None
 class PromiseIn(BaseModel): amount: float; due: str
 class RemindIn(BaseModel): channel: str = "sms"
 class AssignIn(BaseModel): agent_id: int
@@ -196,7 +200,7 @@ def case_detail(cid: int, u=Depends(current_user)):
 def add_note(cid: int, b: NoteIn, u=Depends(current_user)):
     get_case(cid, u)
     if u["role"] == "executive": raise HTTPException(403, "Read-only role")
-    if b.text.strip(): db.run("INSERT INTO borrower_notes(case_id,user_id,text,sentiment,ts) VALUES(?,?,?,?,?)", (cid, u["id"], b.text.strip(), agents.sentiment(b.text), time.time()))
+    if b.text.strip(): db.run("INSERT INTO borrower_notes(case_id,user_id,text,sentiment,ts) VALUES(?,?,?,?,?)", (cid, u["id"], b.text.strip(), agents.sentiment(b.text), stamp(b.ts)))
     if b.dispute:
         db.run("UPDATE recovery_cases SET status='disputed' WHERE id=? AND status!='paid'", (cid,))
         db.run("INSERT INTO escalations(case_id,reason,owner,ts) VALUES(?,?,?,?)", (cid, "dispute", "manager", time.time())); db.audit(u["username"], "dispute", cid)
@@ -210,7 +214,7 @@ def extract(cid: int, b: TextIn, u=Depends(need("agent", "manager"))):
 @app.post("/api/cases/{cid}/checkin")
 def checkin(cid: int, b: CheckIn, u=Depends(need("agent", "manager"))):
     get_case(cid, u)
-    db.run("INSERT INTO visit_logs(case_id,agent_id,lat,lng,outcome,ts) VALUES(?,?,?,?,?,?)", (cid, u["id"], b.lat, b.lng, b.outcome, time.time()))
+    db.run("INSERT INTO visit_logs(case_id,agent_id,lat,lng,outcome,ts) VALUES(?,?,?,?,?,?)", (cid, u["id"], b.lat, b.lng, b.outcome, stamp(b.ts)))
     db.audit(u["username"], "visit_checkin", cid, f"{b.lat},{b.lng}"); broadcast("checkin", cid, b.outcome)
     return {"ok": True}
 
@@ -289,7 +293,10 @@ def dashboard(u=Depends(need("manager", "executive"))):
     kept = db.one("SELECT COUNT(*) n FROM payment_promises WHERE status='kept'")["n"]
     broken = db.one("SELECT COUNT(*) n FROM payment_promises WHERE status='broken'")["n"]
     perf = db.rows("SELECT u.username, (SELECT COUNT(*) FROM recovery_cases c WHERE c.agent_id=u.id) cases, (SELECT COUNT(*) FROM visit_logs v WHERE v.agent_id=u.id) visits FROM users u WHERE role='agent'")
-    return {"total": len(cs), "outstanding": out, "collected": collected, "collection_rate": round(collected / (collected + out) * 100, 1) if collected + out else 0,
+    nv = db.one("SELECT COUNT(*) n FROM visit_logs")["n"]; nm = db.one("SELECT COUNT(*) n FROM communication_logs")["n"]
+    rec = db.one("SELECT COUNT(DISTINCT case_id) n FROM payment_transactions WHERE status='success'")["n"]
+    cost = nv * float(os.environ.get("COST_PER_VISIT", "350")) + nm * float(os.environ.get("COST_PER_MESSAGE", "2"))  # configured assumptions
+    return {"cost": round(cost), "cost_per_recovery": round(cost / rec) if rec else None, "total": len(cs), "outstanding": out, "collected": collected, "collection_rate": round(collected / (collected + out) * 100, 1) if collected + out else 0,
             "promise_fulfilment": round(kept / (kept + broken) * 100) if kept + broken else None, "ageing": ageing, "agents": perf,
             "field_activity": db.rows("SELECT case_id,lat,lng,outcome,ts FROM visit_logs ORDER BY ts DESC LIMIT 8"), "simulated": DEMO_MODE}
 

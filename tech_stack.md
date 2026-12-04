@@ -13,3 +13,5 @@ Rule: only use the versions in this file. Do not run `npm update` or `pip instal
 
 Run `scripts/check_versions.ps1` to compare against the registries, then commit `package-lock.json`.
 Not used yet (planned): Whisper speech-to-text, Leaflet/OpenStreetMap, Celery + Redis, real payment/SMS providers.
+
+Added: leaflet ^1.9.4 + @types/leaflet (field map, OpenStreetMap tiles). Voice input uses the browser Web Speech API (Chrome/Edge); Whisper remains planned.
