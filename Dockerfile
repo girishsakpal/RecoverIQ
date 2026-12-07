@@ -10,10 +10,13 @@ RUN npm run build
 FROM python:3.13-slim
 WORKDIR /app/backend
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 STATIC_DIR=/app/static
+RUN useradd --create-home --uid 10001 appuser
 COPY app_build/backend/requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
 COPY app_build/backend/ ./
 COPY --from=frontend /app/frontend/dist /app/static
+RUN mkdir -p /data && chown -R appuser:appuser /app /data
+USER appuser
 EXPOSE 10000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"10000\")}/health', timeout=3)"

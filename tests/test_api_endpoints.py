@@ -67,5 +67,26 @@ def test_promise_validation_and_audit():
         m = login(c, "manager")
         cid = [x for x in c.get("/api/cases", headers=m).json() if x["status"] != "paid"][0]["id"]
         assert c.post(f"/api/cases/{cid}/promise", headers=m, json={"amount": 100, "due": "bad"}).status_code == 422
-        assert c.post(f"/api/cases/{cid}/promise", headers=m, json={"amount": 100, "due": "2099-01-01"}).status_code == 200
-        assert any(a["action"] == "promise" for a in c.get("/api/audit", headers=m).json())
+        assert c.post(f"/api/cases/{cid}/promise", headers=m, json={"amount": 100, "due": "2099-01-01", "ts": 1700000000}).status_code == 200
+        audit_rows = c.get("/api/audit", headers=m).json()
+        assert any(a["action"] == "promise" and a["role"] == "manager" for a in audit_rows)
+
+
+def test_blocked_reminder_is_audited(monkeypatch):
+    monkeypatch.setattr(main.runner, "in_quiet_hours", lambda h=None: True)
+    with TestClient(main.app) as c:
+        m = login(c, "manager")
+        cid = [x for x in c.get("/api/cases", headers=m).json() if x["status"] != "paid"][0]["id"]
+        r = c.post(f"/api/cases/{cid}/remind", headers=m, json={"channel": "sms"})
+        assert r.status_code == 409
+        audit_rows = c.get("/api/audit", headers=m).json()
+        assert any(a["action"] == "reminder_blocked" and "quiet hours" in a["detail"] for a in audit_rows)
+
+
+def test_per_user_random_salt():
+    import db
+    with TestClient(main.app):
+        users = db.rows("SELECT username, pw FROM users WHERE username IN ('manager', 'agent1')")
+        assert len(users) == 2
+        assert all("$" in u["pw"] for u in users)
+        assert users[0]["pw"] != users[1]["pw"]

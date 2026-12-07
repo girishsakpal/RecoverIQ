@@ -1,8 +1,8 @@
-import asyncio, base64, csv, hashlib, hmac, io, json, os, time
+import asyncio, base64, csv, hashlib, hmac, io, json, os, secrets, time
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Optional
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Header, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Header, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -14,21 +14,43 @@ STATIC_DIR = os.environ.get("STATIC_DIR", os.path.join(os.path.dirname(__file__)
 clients, loop = set(), None
 
 
+def validate_security_config():
+    if not DEMO_MODE and (not SECRET or SECRET == "dev-change-me"):
+        raise RuntimeError("SECRET_KEY must be set to a non-default value when DEMO_MODE is false")
+
+
 # ---------- auth (HMAC-signed token, roles, least privilege) ----------
-def hash_pw(pw, salt="recoveriq"): return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 100_000).hex()
+def hash_pw(pw: str, salt: Optional[str] = None) -> str:
+    s = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), s.encode(), 100_000).hex()
+    return f"{s}${dk}"
+
+
+def verify_pw(pw: str, stored: str) -> bool:
+    if "$" in stored:
+        salt, expected = stored.split("$", 1)
+        cand = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 100_000).hex()
+        return hmac.compare_digest(cand, expected)
+    legacy = hashlib.pbkdf2_hmac("sha256", pw.encode(), b"recoveriq", 100_000).hex()
+    return hmac.compare_digest(legacy, stored)
+
+
 def _sign(b): return hmac.new(SECRET.encode(), b.encode(), hashlib.sha256).hexdigest()
 
 def make_token(u):
     body = base64.urlsafe_b64encode(json.dumps({"id": u["id"], "u": u["username"], "r": u["role"], "exp": time.time() + 12 * 3600}).encode()).decode()
     return body + "." + _sign(body)
 
+def verify_token(raw: Optional[str]):
+    body, sig = (raw or "").replace("Bearer ", "").split(".")
+    if not hmac.compare_digest(sig, _sign(body)): raise ValueError
+    d = json.loads(base64.urlsafe_b64decode(body))
+    if d["exp"] < time.time(): raise ValueError
+    return {"id": d["id"], "username": d["u"], "role": d["r"]}
+
 def current_user(authorization: Optional[str] = Header(None)):
     try:
-        body, sig = (authorization or "").replace("Bearer ", "").split(".")
-        if not hmac.compare_digest(sig, _sign(body)): raise ValueError
-        d = json.loads(base64.urlsafe_b64decode(body))
-        if d["exp"] < time.time(): raise ValueError
-        return {"id": d["id"], "username": d["u"], "role": d["r"]}
+        return verify_token(authorization)
     except Exception:
         raise HTTPException(401, "Not authenticated")
 
@@ -65,7 +87,7 @@ def broadcast(type_, case_id=None, detail=""):  # no PII in events
 
 
 # ---------- import / seed ----------
-def import_rows(reader, user):
+def import_rows(reader, user, role=""):
     new = upd = 0; errors = []
     for r in reader:
         try:
@@ -78,7 +100,7 @@ def import_rows(reader, user):
                 db.run("INSERT INTO recovery_cases(account_id,borrower_name,phone,pin_code,loan_type,overdue_amount,missed_emis,dpd,lat,lng,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (acc,) + vals + (time.time(),)); new += 1
         except (KeyError, ValueError, AttributeError) as e:
             errors.append(f"{r.get('account_id')}: {e}")
-    db.audit(user, "import", None, f"{new} new, {upd} updated")
+    db.audit(user, "import", None, f"{new} new, {upd} updated", role=role)
     return {"new": new, "updated": upd, "errors": errors}
 
 def seed():
@@ -88,7 +110,7 @@ def seed():
             db.run("INSERT INTO users(username,pw,role,pin_code) VALUES(?,?,?,?)", (n, hash_pw(pw), r, p))
     if DEMO_MODE and not db.one("SELECT 1 FROM recovery_cases LIMIT 1"):
         with open(os.path.join(os.path.dirname(__file__), "sample_accounts.csv"), encoding="utf-8") as f:
-            import_rows(csv.DictReader(f), "system")
+            import_rows(csv.DictReader(f), "system", role="system")
         for c in db.rows("SELECT id FROM recovery_cases"): scoring.apply(c["id"])
 
 
@@ -100,6 +122,7 @@ async def _promise_loop():
 @asynccontextmanager
 async def lifespan(app):
     global loop
+    validate_security_config()
     loop = asyncio.get_running_loop(); db.init(); seed()
     t = asyncio.create_task(_promise_loop())
     yield
@@ -113,7 +136,7 @@ app.add_middleware(CORSMiddleware, allow_origins=[o for o in os.environ.get("COR
 class Login(BaseModel): username: str; password: str
 class NoteIn(BaseModel): text: str; dispute: bool = False; ts: Optional[float] = None
 class CheckIn(BaseModel): lat: float = 0; lng: float = 0; outcome: str = ""; ts: Optional[float] = None
-class PromiseIn(BaseModel): amount: float; due: str
+class PromiseIn(BaseModel): amount: float; due: str; ts: Optional[float] = None
 class RemindIn(BaseModel): channel: str = "sms"
 class AssignIn(BaseModel): agent_id: int
 class PayIn(BaseModel): amount: float
@@ -121,7 +144,13 @@ class TextIn(BaseModel): text: str
 
 
 @app.websocket("/ws")
-async def ws_endpoint(ws: WebSocket):
+async def ws_endpoint(ws: WebSocket, token: Optional[str] = Query(None)):
+    raw = token or ws.headers.get("authorization")
+    try:
+        verify_token(raw)
+    except Exception:
+        await ws.close(code=1008)
+        return
     await ws.accept(); clients.add(ws)
     try:
         while True: await ws.receive_text()
@@ -139,8 +168,8 @@ def config():
 @app.post("/api/login")
 def login(b: Login):
     u = db.one("SELECT * FROM users WHERE username=?", (b.username,))
-    if not u or not hmac.compare_digest(u["pw"], hash_pw(b.password)): raise HTTPException(401, "Invalid credentials")
-    db.audit(u["username"], "login")
+    if not u or not verify_pw(b.password, u["pw"]): raise HTTPException(401, "Invalid credentials")
+    db.audit(u["username"], "login", role=u["role"])
     return {"token": make_token(u), "user": {"id": u["id"], "username": u["username"], "role": u["role"]}}
 
 @app.get("/api/me")
@@ -154,18 +183,19 @@ def list_agents(u=Depends(need("manager"))): return db.rows("SELECT id,username,
 @app.post("/api/cases/import")
 async def import_csv(file: UploadFile = File(...), u=Depends(need("manager"))):
     text = (await file.read()).decode("utf-8-sig")
-    return await asyncio.to_thread(import_rows, csv.DictReader(io.StringIO(text)), u["username"])
+    return await asyncio.to_thread(import_rows, csv.DictReader(io.StringIO(text)), u["username"], u["role"])
 
 @app.post("/api/cases/load-sample")
 def load_sample(u=Depends(need("manager"))):
+    if not DEMO_MODE: raise HTTPException(403, "Sample loading disabled when DEMO_MODE=false")
     with open(os.path.join(os.path.dirname(__file__), "sample_accounts.csv"), encoding="utf-8") as f:
-        return import_rows(csv.DictReader(f), u["username"])
+        return import_rows(csv.DictReader(f), u["username"], u["role"])
 
 @app.post("/api/score")
 def rescore(u=Depends(need("manager"))):
     ids = [c["id"] for c in db.rows("SELECT id FROM recovery_cases WHERE status!='paid'")]
     for i in ids: scoring.apply(i)
-    db.audit(u["username"], "rescore", None, f"{len(ids)} cases"); broadcast("rescore")
+    db.audit(u["username"], "rescore", None, f"{len(ids)} cases", role=u["role"]); broadcast("rescore")
     return {"scored": len(ids)}
 
 @app.post("/api/allocate")
@@ -176,7 +206,7 @@ def allocate(u=Depends(need("manager"))):
         if a:
             db.run("UPDATE recovery_cases SET agent_id=? WHERE id=?", (a, c["id"]))
             db.run("INSERT INTO case_assignments(case_id,agent_id,by_user,ts) VALUES(?,?,?,?)", (c["id"], a, u["username"], time.time())); n += 1
-    db.audit(u["username"], "allocate", None, f"{n} cases"); broadcast("allocate")
+    db.audit(u["username"], "allocate", None, f"{n} cases", role=u["role"]); broadcast("allocate")
     return {"allocated": n}
 
 @app.get("/api/cases")
@@ -189,7 +219,7 @@ def list_cases(u=Depends(current_user)):
 
 @app.get("/api/cases/{cid}")
 def case_detail(cid: int, u=Depends(current_user)):
-    c = get_case(cid, u); db.audit(u["username"], "view_case", cid)
+    c = get_case(cid, u); db.audit(u["username"], "view_case", cid, role=u["role"])
     q = lambda t, o="ts": db.rows(f"SELECT * FROM {t} WHERE case_id=? ORDER BY {o} DESC", (cid,))
     return {"case": mask(c), "notes": q("borrower_notes"), "visits": q("visit_logs"), "comms": q("communication_logs"),
             "payments": q("payment_transactions"), "promises": q("payment_promises", "id"), "next_best_action": agents.next_best_action(c),
@@ -203,8 +233,8 @@ def add_note(cid: int, b: NoteIn, u=Depends(current_user)):
     if b.text.strip(): db.run("INSERT INTO borrower_notes(case_id,user_id,text,sentiment,ts) VALUES(?,?,?,?,?)", (cid, u["id"], b.text.strip(), agents.sentiment(b.text), stamp(b.ts)))
     if b.dispute:
         db.run("UPDATE recovery_cases SET status='disputed' WHERE id=? AND status!='paid'", (cid,))
-        db.run("INSERT INTO escalations(case_id,reason,owner,ts) VALUES(?,?,?,?)", (cid, "dispute", "manager", time.time())); db.audit(u["username"], "dispute", cid)
-    db.audit(u["username"], "note", cid); broadcast("note", cid)
+        db.run("INSERT INTO escalations(case_id,reason,owner,ts) VALUES(?,?,?,?)", (cid, "dispute", "manager", time.time())); db.audit(u["username"], "dispute", cid, role=u["role"])
+    db.audit(u["username"], "note", cid, role=u["role"]); broadcast("note", cid)
     return {"ok": True}
 
 @app.post("/api/cases/{cid}/extract")
@@ -215,7 +245,7 @@ def extract(cid: int, b: TextIn, u=Depends(need("agent", "manager"))):
 def checkin(cid: int, b: CheckIn, u=Depends(need("agent", "manager"))):
     get_case(cid, u)
     db.run("INSERT INTO visit_logs(case_id,agent_id,lat,lng,outcome,ts) VALUES(?,?,?,?,?,?)", (cid, u["id"], b.lat, b.lng, b.outcome, stamp(b.ts)))
-    db.audit(u["username"], "visit_checkin", cid, f"{b.lat},{b.lng}"); broadcast("checkin", cid, b.outcome)
+    db.audit(u["username"], "visit_checkin", cid, f"{b.lat},{b.lng}", role=u["role"]); broadcast("checkin", cid)
     return {"ok": True}
 
 @app.post("/api/cases/{cid}/promise")
@@ -224,15 +254,15 @@ def promise(cid: int, b: PromiseIn, u=Depends(need("agent", "manager"))):
     try: date.fromisoformat(b.due)
     except ValueError: raise HTTPException(422, "due must be YYYY-MM-DD")
     if b.amount <= 0: raise HTTPException(422, "amount must be positive")
-    db.run("INSERT INTO payment_promises(case_id,amount,due,ts) VALUES(?,?,?,?)", (cid, b.amount, b.due, time.time()))
+    db.run("INSERT INTO payment_promises(case_id,amount,due,ts) VALUES(?,?,?,?)", (cid, b.amount, b.due, stamp(b.ts)))
     db.run("UPDATE recovery_cases SET status='promised' WHERE id=? AND status IN ('open','escalated')", (cid,))
-    db.audit(u["username"], "promise", cid, f"{b.amount} by {b.due}"); broadcast("promise", cid)
+    db.audit(u["username"], "promise", cid, f"{b.amount} by {b.due}", role=u["role"]); broadcast("promise", cid)
     return {"ok": True}
 
 @app.post("/api/cases/{cid}/remind")
 def remind(cid: int, b: RemindIn, u=Depends(need("agent", "manager"))):
     c = get_case(cid, u)
-    ok, msg = runner.send_reminder(c, b.channel, u["username"], f"/pay/{cid}/{pay_token(cid)}")
+    ok, msg = runner.send_reminder(c, b.channel, u["username"], f"/pay/{cid}/{pay_token(cid)}", role=u["role"])
     if not ok: raise HTTPException(409, msg)
     broadcast("reminder", cid); return {"ok": True, "message": msg}
 
@@ -242,7 +272,7 @@ def assign(cid: int, b: AssignIn, u=Depends(need("manager"))):
     if not db.one("SELECT 1 FROM users WHERE id=? AND role='agent'", (b.agent_id,)): raise HTTPException(422, "Unknown agent")
     db.run("UPDATE recovery_cases SET agent_id=? WHERE id=?", (b.agent_id, cid))
     db.run("INSERT INTO case_assignments(case_id,agent_id,by_user,ts) VALUES(?,?,?,?)", (cid, b.agent_id, u["username"], time.time()))
-    db.audit(u["username"], "assign", cid, str(b.agent_id)); return {"ok": True}
+    db.audit(u["username"], "assign", cid, str(b.agent_id), role=u["role"]); return {"ok": True}
 
 
 # ---------- borrower payment (public, signed link) + sandbox gateway ----------
@@ -268,17 +298,17 @@ def pay_start(cid: int, token: str, b: PayIn):
 @app.post("/api/payments/{ref}/confirm")
 def confirm(ref: str, x_gateway_secret: Optional[str] = Header(None), authorization: Optional[str] = Header(None)):
     gw = os.environ.get("GATEWAY_SECRET")
-    if gw and x_gateway_secret and hmac.compare_digest(x_gateway_secret, gw): who = "gateway"
+    if gw and x_gateway_secret and hmac.compare_digest(x_gateway_secret, gw): who, role = "gateway", "gateway"
     else:
         u = current_user(authorization)
         if u["role"] not in ("agent", "manager"): raise HTTPException(403, "Forbidden for your role")
-        who = u["username"]
-    r = runner.confirm_payment(ref, who)
+        who, role = u["username"], u["role"]
+    r = runner.confirm_payment(ref, who, role=role)
     if not r: raise HTTPException(404, "Unknown transaction")
     broadcast("payment_confirmed", r["case_id"]); return r
 
 @app.post("/api/promises/check")
-def promises_check(u=Depends(need("manager"))): return {"flagged": runner.check_promises(u["username"])}
+def promises_check(u=Depends(need("manager"))): return {"flagged": runner.check_promises(u["username"], role=u["role"])}
 
 
 # ---------- dashboards ----------

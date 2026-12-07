@@ -14,8 +14,14 @@ interface State {
   setOnline: (o: boolean) => void;
 }
 
+const readTheme = (): 'dark' | 'light' => {
+  try { return localStorage.getItem('riq_theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+};
+const initialTheme = readTheme();
+document.documentElement.classList.toggle('light', initialTheme === 'light');
+
 export const useStore = create<State>((set, get) => ({
-  user: null, cases: [], selected: null, tab: 'home', theme: 'dark', events: [], wsStatus: 'closed', flash: '', tick: 0,
+  user: null, cases: [], selected: null, tab: 'home', theme: initialTheme, events: [], wsStatus: 'closed', flash: '', tick: 0,
   online: navigator.onLine, queue: queued(),
   boot: async () => {
     if (!hasToken()) return;
@@ -36,14 +42,19 @@ export const useStore = create<State>((set, get) => ({
   sync: async () => {
     if (!navigator.onLine || !queued()) { set({ queue: queued() }); return; }
     const r = await flush(); set({ queue: queued() });
-    if (r.sent || r.dropped) get().say(`Synced ${r.sent} offline update(s)${r.dropped ? `, ${r.dropped} rejected by server` : ''}`);
+    if (r.sent || r.dropped) {
+      const reason = r.errors.length ? `: ${r.errors[0]}` : '';
+      get().say(`Synced ${r.sent} offline update(s)${r.dropped ? `, ${r.dropped} rejected${reason}` : ''}`);
+    }
     await get().load().catch(() => undefined);
   },
   select: (id) => set({ selected: id }),
   setTab: (tab) => set({ tab, selected: null }),
   toggleTheme: () => {
     const t = get().theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.className = t; set({ theme: t });
+    document.documentElement.classList.toggle('light', t === 'light');
+    try { localStorage.setItem('riq_theme', t); } catch { /* storage disabled */ }
+    set({ theme: t });
   },
   pushEvent: (e) => { set({ events: [e, ...get().events].slice(0, 30) }); void get().load().catch(() => undefined); },
   setWs: (wsStatus) => set({ wsStatus }),

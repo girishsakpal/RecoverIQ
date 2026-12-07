@@ -3,12 +3,37 @@ import { api } from '../api/client';
 
 export function SentimentPanel() {
   const [agg, setAgg] = useState<Record<string, Record<string, number>>>({});
-  useEffect(() => { api.sentiment().then(setAgg).catch(() => undefined); }, []);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setLoading(true);
+    api.sentiment().then((r) => { setAgg(r); setErr(''); }).catch((e: Error) => setErr(e.message)).finally(() => setLoading(false));
+  }, []);
+  const entries = Object.entries(agg);
   return (
-    <div className="card"><h2 className="font-semibold">Aggregated sentiment by PIN region</h2>
-      <p className="mut mb-2">Indicator only. Not proof of intent or financial condition. No individual data shown.</p>
-      <table><thead><tr><th>PIN prefix</th><th>Positive</th><th>Neutral</th><th>Negative</th></tr></thead>
-        <tbody>{Object.entries(agg).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v.positive}</td><td>{v.neutral}</td><td>{v.negative}</td></tr>)}</tbody></table>
-    </div>
+    <section className="card overflow-x-auto" aria-labelledby="sentiment-heading">
+      <h2 id="sentiment-heading" className="text-base font-semibold">Aggregated sentiment by PIN region</h2>
+      <p className="mut mb-3">Indicator only. Not proof of intent or financial condition. No individual borrower data shown.</p>
+      {loading && <div className="mut">Loading regional sentiment…</div>}
+      {err && <div role="alert" className="banner-err mb-2">Unable to load sentiment summary: {err}</div>}
+      {!loading && !err && entries.length === 0 && <div className="mut">No borrower notes recorded yet. Sentiment appears once field or call notes are saved.</div>}
+      {!loading && entries.length > 0 && (
+        <table>
+          <thead>
+            <tr><th>PIN prefix</th><th className="text-right">Positive</th><th className="text-right">Neutral</th><th className="text-right">Negative</th></tr>
+          </thead>
+          <tbody>
+            {entries.map(([k, v]) => (
+              <tr key={k}>
+                <td className="mono">{k || 'Unknown'}</td>
+                <td className="num text-right">{v.positive}</td>
+                <td className="num text-right">{v.neutral}</td>
+                <td className="num text-right">{v.negative}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

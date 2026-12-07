@@ -26,17 +26,38 @@ export default function App() {
   const mgr = user.role !== 'agent';
   return (
     <div className="min-h-screen w-full px-3 py-3 sm:px-5 lg:px-8">
-      <nav className="card sticky top-0 z-[1100] flex flex-wrap items-center gap-2 sm:gap-3">
-        <b>RecoverIQ</b>
-        <button className="btn ghost" onClick={() => setTab('home')}>{mgr ? 'Dashboard' : 'Worklist'}</button>
-        {mgr && <><button className="btn ghost" onClick={() => setTab('audit')}>Audit</button><button className="btn ghost" onClick={() => setTab('sentiment')}>Sentiment</button></>}
-        {(!online || queue > 0) && <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: '#5b4a12', color: '#ffd666' }}>{online ? 'Online' : 'Offline'} · {queue} queued</span>}
+      <nav aria-label="Main navigation" className="card sticky top-0 z-[1100] flex flex-wrap items-center gap-2 sm:gap-3">
+        <span className="text-base font-bold tracking-tight">RecoverIQ</span>
+        <button type="button" className="btn ghost" aria-current={tab === 'home' && !selected ? 'page' : undefined} onClick={() => setTab('home')}>
+          {mgr ? 'Dashboard' : 'Worklist'}
+        </button>
+        {mgr && (
+          <>
+            <button type="button" className="btn ghost" aria-current={tab === 'audit' && !selected ? 'page' : undefined} onClick={() => setTab('audit')}>Audit</button>
+            <button type="button" className="btn ghost" aria-current={tab === 'sentiment' && !selected ? 'page' : undefined} onClick={() => setTab('sentiment')}>Sentiment</button>
+          </>
+        )}
+        {(!online || queue > 0) && (
+          <span role="status" className="badge-warn rounded px-2 py-0.5 text-xs font-semibold num">
+            {online ? `Online · ${queue} queued` : `Offline · ${queue} changes queued`}
+          </span>
+        )}
         <span className="mut ml-auto">{user.username} ({user.role})</span>
-        <button className="btn ghost" onClick={toggleTheme} aria-label="theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
-        <button className="btn ghost" onClick={logout} aria-label="logout"><LogOut size={16} /></button>
+        <button type="button" className="btn ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </button>
+        <button type="button" className="btn ghost" onClick={logout} aria-label="Log out">
+          <LogOut size={16} aria-hidden="true" />
+        </button>
       </nav>
-      {flash && <div className="card" style={{ background: '#5b4a12' }}>{flash}</div>}
-      {selected ? <CaseDetail id={selected} /> : tab === 'audit' ? <AuditPanel /> : tab === 'sentiment' ? <SentimentPanel /> : mgr ? <Dashboard /> : <Worklist />}
+      {flash && (
+        <div role="status" aria-live="polite" className="banner-warn mb-3">
+          {flash}
+        </div>
+      )}
+      <main>
+        {selected ? <CaseDetail id={selected} /> : tab === 'audit' ? <AuditPanel /> : tab === 'sentiment' ? <SentimentPanel /> : mgr ? <Dashboard /> : <Worklist />}
+      </main>
     </div>
   );
 }

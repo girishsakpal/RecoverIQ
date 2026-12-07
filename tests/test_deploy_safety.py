@@ -41,3 +41,31 @@ def test_quiet_hours():
 def test_bad_pay_link_rejected():
     with TestClient(main.app) as c:
         assert c.get("/api/pay/1/not-a-token").status_code == 404
+
+
+def test_ws_requires_auth():
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+    with TestClient(main.app) as c:
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/ws"):
+                pass
+        tok = c.post("/api/login", json={"username": "manager", "password": "demo123"}).json()["token"]
+        with c.websocket_connect(f"/ws?token={tok}") as ws:
+            ws.send_text("ping")
+
+
+def test_secret_key_fail_fast_outside_demo(monkeypatch):
+    import pytest
+    monkeypatch.setattr(main, "DEMO_MODE", False)
+    monkeypatch.setattr(main, "SECRET", "dev-change-me")
+    with pytest.raises(RuntimeError):
+        main.validate_security_config()
+
+
+def test_load_sample_disabled_outside_demo(monkeypatch):
+    with TestClient(main.app) as c:
+        tok = c.post("/api/login", json={"username": "manager", "password": "demo123"}).json()["token"]
+        monkeypatch.setattr(main, "DEMO_MODE", False)
+        r = c.post("/api/cases/load-sample", headers={"Authorization": f"Bearer {tok}"})
+        assert r.status_code == 403

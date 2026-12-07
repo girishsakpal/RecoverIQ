@@ -21,7 +21,7 @@ export interface Dashboard {
   field_activity: { case_id: number; lat: number; lng: number; outcome: string; ts: number }[]; simulated: boolean;
   cost: number; cost_per_recovery: number | null;
 }
-export interface AuditRow { id: number; user: string; action: string; case_id: number | null; detail: string; ts: number }
+export interface AuditRow { id: number; user: string; role?: string; action: string; case_id: number | null; detail: string; ts: number }
 export interface PayInfo { name: string; amount: number; status: string; payments: { txn_ref: string; amount: number; status: string }[] }
 export interface LiveEvent { type: string; case_id: number | null; detail: string; ts: number }
 
@@ -31,6 +31,7 @@ export const setToken = (t: string) => {
   if (t) sessionStorage.setItem('riq_token', t); else sessionStorage.removeItem('riq_token');
 };
 export const hasToken = () => !!token;
+export const getToken = () => token;
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const isForm = body instanceof FormData;
@@ -60,7 +61,7 @@ export const api = {
   note: (id: number, text: string, dispute: boolean, ts?: number) => req('POST', `/api/cases/${id}/notes`, { text, dispute, ts }),
   extract: (id: number, text: string) => req<{ amount: number | null; due: string | null; reason: string | null }>('POST', `/api/cases/${id}/extract`, { text }),
   checkin: (id: number, lat: number, lng: number, outcome: string, ts?: number) => req('POST', `/api/cases/${id}/checkin`, { lat, lng, outcome, ts }),
-  promise: (id: number, amount: number, due: string) => req('POST', `/api/cases/${id}/promise`, { amount, due }),
+  promise: (id: number, amount: number, due: string, ts?: number) => req('POST', `/api/cases/${id}/promise`, { amount, due, ts }),
   remind: (id: number, channel: string) => req<{ message: string }>('POST', `/api/cases/${id}/remind`, { channel }),
   assign: (id: number, agent_id: number) => req('POST', `/api/cases/${id}/assign`, { agent_id }),
   confirm: (ref: string) => req('POST', `/api/payments/${ref}/confirm`),

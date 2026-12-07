@@ -14,6 +14,7 @@ def path():
 def _conn():
     c = sqlite3.connect(path(), check_same_thread=False)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=5000")
     return c
 
 
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS borrower_notes(id INTEGER PRIMARY KEY, case_id INTEGE
 CREATE TABLE IF NOT EXISTS payment_transactions(id INTEGER PRIMARY KEY, case_id INTEGER, amount REAL, txn_ref TEXT UNIQUE, status TEXT DEFAULT 'pending', ts REAL);
 CREATE TABLE IF NOT EXISTS payment_promises(id INTEGER PRIMARY KEY, case_id INTEGER, amount REAL, due TEXT, status TEXT DEFAULT 'pending', ts REAL);
 CREATE TABLE IF NOT EXISTS escalations(id INTEGER PRIMARY KEY, case_id INTEGER, reason TEXT, owner TEXT, status TEXT DEFAULT 'open', ts REAL);
-CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, user TEXT, action TEXT, case_id INTEGER, detail TEXT, ts REAL);
+CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, user TEXT, role TEXT DEFAULT '', action TEXT, case_id INTEGER, detail TEXT, ts REAL);
 """
 
 
@@ -40,7 +41,12 @@ def init():
     with _lock:
         c = _conn()
         try:
-            c.executescript(SCHEMA); c.commit()
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(audit_logs)").fetchall()}
+            if "role" not in cols:
+                c.execute("ALTER TABLE audit_logs ADD COLUMN role TEXT DEFAULT ''")
+            c.commit()
         finally:
             c.close()
 
@@ -68,8 +74,8 @@ def run(sql, a=()):
             c.close()
 
 
-def audit(user, action, case_id=None, detail=""):
-    run("INSERT INTO audit_logs(user,action,case_id,detail,ts) VALUES(?,?,?,?,?)", (user, action, case_id, detail, time.time()))
+def audit(user, action, case_id=None, detail="", role=""):
+    run("INSERT INTO audit_logs(user,role,action,case_id,detail,ts) VALUES(?,?,?,?,?,?)", (user, role, action, case_id, detail, time.time()))
 
 
 def reset():

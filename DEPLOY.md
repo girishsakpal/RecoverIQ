@@ -14,6 +14,7 @@ RecoverIQ runs as one Docker web service behind Caddy (automatic Let's Encrypt H
 | `DEMO_ADMIN_TOKEN` | unset | Required in `X-Demo-Admin-Token` for `POST /api/demo/reset` |
 | `GATEWAY_SECRET` | unset | Shared secret for a real gateway webhook (`X-Gateway-Secret`) |
 | `FIELD_THRESHOLD`, `QUIET_START`, `QUIET_END`, `MAX_REMINDERS_7D`, `TZ_OFFSET_MIN` | 60, 20, 8, 3, 330 | Routing and fair-practice policy |
+| `COST_PER_VISIT`, `COST_PER_MESSAGE` | 350, 2 | Configured cost assumptions for dashboard cost-per-recovery |
 
 ## Steps
 1. Create a 2 GB Ubuntu 24.04 Lightsail instance, attach a Static IP, open ports 22, 80, 443.
@@ -24,6 +25,7 @@ sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git
 git clone <repo> RecoverIQ && cd RecoverIQ
 cp .env.example .env && nano .env        # set APP_DOMAIN, CORS_ORIGINS, SECRET_KEY, SEED_PASSWORD
 sudo mkdir -p /srv/recoveriq-data
+sudo chown -R 10001:10001 /srv/recoveriq-data
 sudo docker compose up -d --build
 curl https://$APP_DOMAIN/health           # {"status":"ok"}
 ```

@@ -22,10 +22,24 @@ export const queued = () => read<Job[]>(QK, []).length;
 const run = (j: Job) =>
   j.kind === 'note' ? api.note(j.id, j.text, j.dispute, j.t / 1000)
   : j.kind === 'checkin' ? api.checkin(j.id, j.lat, j.lng, j.outcome, j.t / 1000)
-  : api.promise(j.id, j.amount, j.due);
+  : api.promise(j.id, j.amount, j.due, j.t / 1000);
+
+export function validateJob(j: JobIn): string | null {
+  if (j.kind === 'note') {
+    if (!j.text.trim() && !j.dispute) return 'Enter a borrower note or mark dispute before saving.';
+  } else if (j.kind === 'checkin') {
+    if (!Number.isFinite(j.lat) || !Number.isFinite(j.lng)) return 'Valid GPS coordinates are required for check-in.';
+  } else if (j.kind === 'promise') {
+    if (!Number.isFinite(j.amount) || j.amount <= 0) return 'Enter a promise amount greater than 0.';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(j.due)) return 'Select a valid promise due date (YYYY-MM-DD).';
+  }
+  return null;
+}
 
 /** Send now if online; if the network is down, keep it on the device (original timestamp preserved). */
 export async function submit(j: JobIn): Promise<'sent' | 'queued'> {
+  const err = validateJob(j);
+  if (err) throw new Error(err);
   const job = { ...j, t: Date.now() } as Job;
   if (navigator.onLine) {
     try { await run(job); return 'sent'; } catch (e) { if (!(e instanceof TypeError)) throw e; }
@@ -34,11 +48,17 @@ export async function submit(j: JobIn): Promise<'sent' | 'queued'> {
   return 'queued';
 }
 
+export const queuedJobs = (caseId?: number) => {
+  const all = read<Job[]>(QK, []);
+  return caseId === undefined ? all : all.filter((j) => j.id === caseId);
+};
+
 let flushing = false;
 export async function flush() {
-  if (flushing) return { sent: 0, dropped: 0 };
+  if (flushing) return { sent: 0, dropped: 0, errors: [] as string[] };
   flushing = true;
   let sent = 0, dropped = 0;
+  const errors: string[] = [];
   try {
     const q = read<Job[]>(QK, []);
     const rest: Job[] = [];
@@ -46,9 +66,10 @@ export async function flush() {
       try { await run(q[i]); sent++; } catch (e) {
         if (e instanceof TypeError) { rest.push(...q.slice(i)); break; }
         dropped++; // server rejected it (e.g. case reassigned); do not retry forever
+        errors.push((e as Error).message || 'Rejected by server');
       }
     }
     write(QK, [...rest, ...read<Job[]>(QK, []).slice(q.length)]);
   } finally { flushing = false; }
-  return { sent, dropped };
+  return { sent, dropped, errors };
 }
