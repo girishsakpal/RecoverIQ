@@ -32,13 +32,31 @@ export function Dashboard() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [sortKey, setSortKey] = useState<SortKey>('score');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+  const [visitCost, setVisitCost] = useState<string>('');
+  const [msgCost, setMsgCost] = useState<string>('');
+  const [appliedRates, setAppliedRates] = useState<{ visit?: number; msg?: number }>({});
+  const [rateErr, setRateErr] = useState('');
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    api.dashboard()
-      .then((data) => { setD(data); setDashErr(''); })
+    api.dashboard(appliedRates.visit, appliedRates.msg)
+      .then((data) => {
+        setD(data); setDashErr('');
+        if (visitCost === '' && data.visit_cost !== undefined) setVisitCost(String(data.visit_cost));
+        if (msgCost === '' && data.msg_cost !== undefined) setMsgCost(String(data.msg_cost));
+      })
       .catch((e: Error) => setDashErr(e.message));
-  }, [tick]);
+  }, [tick, appliedRates]);
+
+  const applyRates = () => {
+    const v = Number(visitCost), m = Number(msgCost);
+    if (!Number.isFinite(v) || v < 0 || !Number.isFinite(m) || m < 0) {
+      setRateErr('Enter non-negative numbers for per-visit and per-message cost.');
+      return;
+    }
+    setRateErr('');
+    setAppliedRates({ visit: v, msg: m });
+  };
 
   const act = async (fn: () => Promise<string>) => {
     setBusy(true);
@@ -233,9 +251,23 @@ export function Dashboard() {
                   ))}
                 </tbody>
               </table>
-              <div className="mut mt-2">
-                Cost per recovery uses configured per-visit and per-message rate assumptions (not accounting data).
-                <SimulatedTag label="ASSUMPTION" />
+              <div className="mt-3 border-t border-[var(--line)] pt-3">
+                <div className="mut mb-2 flex flex-wrap items-center">
+                  <span>Cost per recovery uses configured per-visit and per-message rate assumptions (not accounting data).</span>
+                  <SimulatedTag label="ASSUMPTION" />
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div>
+                    <label htmlFor="visit-cost" className="lbl">Per-visit cost (Rs)</label>
+                    <input id="visit-cost" className="inp w-32 num" type="number" min="0" step="1" value={visitCost} onChange={(e) => setVisitCost(e.target.value)} />
+                  </div>
+                  <div>
+                    <label htmlFor="msg-cost" className="lbl">Per-message cost (Rs)</label>
+                    <input id="msg-cost" className="inp w-32 num" type="number" min="0" step="0.5" value={msgCost} onChange={(e) => setMsgCost(e.target.value)} />
+                  </div>
+                  <button type="button" className="btn ghost" onClick={applyRates}>Apply rates</button>
+                </div>
+                {rateErr && <div className="mt-1 text-sm text-[var(--bad)]" role="alert">{rateErr}</div>}
               </div>
             </section>
           )}

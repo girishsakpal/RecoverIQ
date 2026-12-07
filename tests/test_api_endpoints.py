@@ -90,3 +90,12 @@ def test_per_user_random_salt():
         assert len(users) == 2
         assert all("$" in u["pw"] for u in users)
         assert users[0]["pw"] != users[1]["pw"]
+
+
+def test_dashboard_cost_assumptions():
+    with TestClient(main.app) as c:
+        m = login(c, "manager")
+        r = c.get("/api/dashboard?visit_cost=500&msg_cost=5", headers=m)
+        assert r.status_code == 200
+        assert r.json()["visit_cost"] == 500 and r.json()["msg_cost"] == 5
+        assert c.get("/api/dashboard?visit_cost=-1", headers=m).status_code == 422

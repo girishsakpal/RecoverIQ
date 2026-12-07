@@ -313,7 +313,10 @@ def promises_check(u=Depends(need("manager"))): return {"flagged": runner.check_
 
 # ---------- dashboards ----------
 @app.get("/api/dashboard")
-def dashboard(u=Depends(need("manager", "executive"))):
+def dashboard(visit_cost: Optional[float] = None, msg_cost: Optional[float] = None, u=Depends(need("manager", "executive"))):
+    vc = float(os.environ.get("COST_PER_VISIT", "350")) if visit_cost is None else visit_cost
+    mc = float(os.environ.get("COST_PER_MESSAGE", "2")) if msg_cost is None else msg_cost
+    if vc < 0 or mc < 0: raise HTTPException(422, "Cost assumptions must be non-negative")
     cs = db.rows("SELECT * FROM recovery_cases")
     collected = db.one("SELECT COALESCE(SUM(amount),0) s FROM payment_transactions WHERE status='success'")["s"]
     out = sum(c["overdue_amount"] for c in cs if c["status"] != "paid")
@@ -325,8 +328,9 @@ def dashboard(u=Depends(need("manager", "executive"))):
     perf = db.rows("SELECT u.username, (SELECT COUNT(*) FROM recovery_cases c WHERE c.agent_id=u.id) cases, (SELECT COUNT(*) FROM visit_logs v WHERE v.agent_id=u.id) visits FROM users u WHERE role='agent'")
     nv = db.one("SELECT COUNT(*) n FROM visit_logs")["n"]; nm = db.one("SELECT COUNT(*) n FROM communication_logs")["n"]
     rec = db.one("SELECT COUNT(DISTINCT case_id) n FROM payment_transactions WHERE status='success'")["n"]
-    cost = nv * float(os.environ.get("COST_PER_VISIT", "350")) + nm * float(os.environ.get("COST_PER_MESSAGE", "2"))  # configured assumptions
-    return {"cost": round(cost), "cost_per_recovery": round(cost / rec) if rec else None, "total": len(cs), "outstanding": out, "collected": collected, "collection_rate": round(collected / (collected + out) * 100, 1) if collected + out else 0,
+    cost = nv * vc + nm * mc  # configured assumptions
+    return {"cost": round(cost), "cost_per_recovery": round(cost / rec) if rec else None, "visit_cost": vc, "msg_cost": mc,
+            "total": len(cs), "outstanding": out, "collected": collected, "collection_rate": round(collected / (collected + out) * 100, 1) if collected + out else 0,
             "promise_fulfilment": round(kept / (kept + broken) * 100) if kept + broken else None, "ageing": ageing, "agents": perf,
             "field_activity": db.rows("SELECT case_id,lat,lng,outcome,ts FROM visit_logs ORDER BY ts DESC LIMIT 8"), "simulated": DEMO_MODE}
 

@@ -12,14 +12,14 @@ export interface CaseDetail {
   payments: { id: number; txn_ref: string; amount: number; status: string }[];
   promises: { id: number; amount: number; due: string; status: string }[];
   next_best_action: { action: string; why: string; human_review: boolean };
-  audit: { id: number; user: string; action: string; detail: string; ts: number }[];
+  audit: { id: number; user: string; role?: string; action: string; detail: string; ts: number }[];
   pay_link: string;
 }
 export interface Dashboard {
   total: number; outstanding: number; collected: number; collection_rate: number; promise_fulfilment: number | null;
   ageing: Record<string, number>; agents: { username: string; cases: number; visits: number }[];
   field_activity: { case_id: number; lat: number; lng: number; outcome: string; ts: number }[]; simulated: boolean;
-  cost: number; cost_per_recovery: number | null;
+  cost: number; cost_per_recovery: number | null; visit_cost?: number; msg_cost?: number;
 }
 export interface AuditRow { id: number; user: string; role?: string; action: string; case_id: number | null; detail: string; ts: number }
 export interface PayInfo { name: string; amount: number; status: string; payments: { txn_ref: string; amount: number; status: string }[] }
@@ -65,7 +65,13 @@ export const api = {
   remind: (id: number, channel: string) => req<{ message: string }>('POST', `/api/cases/${id}/remind`, { channel }),
   assign: (id: number, agent_id: number) => req('POST', `/api/cases/${id}/assign`, { agent_id }),
   confirm: (ref: string) => req('POST', `/api/payments/${ref}/confirm`),
-  dashboard: () => req<Dashboard>('GET', '/api/dashboard'),
+  dashboard: (visitCost?: number, msgCost?: number) => {
+    const q = new URLSearchParams();
+    if (visitCost !== undefined) q.set('visit_cost', String(visitCost));
+    if (msgCost !== undefined) q.set('msg_cost', String(msgCost));
+    const qs = q.toString();
+    return req<Dashboard>('GET', `/api/dashboard${qs ? `?${qs}` : ''}`);
+  },
   audit: () => req<AuditRow[]>('GET', '/api/audit'),
   sentiment: () => req<Record<string, Record<string, number>>>('GET', '/api/sentiment'),
   payInfo: (cid: string, t: string) => req<PayInfo>('GET', `/api/pay/${cid}/${t}`),
